@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بازی دوز آنلاین</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --accent: #38bdf8;
+    --accent2: #f472b6;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --win: #22c55e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at top, #1e293b, #0f172a 70%);
+    color: var(--text);
+    font-family: 'Vazirmatn', Tahoma, Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .card {
+    background: var(--panel);
+    border-radius: 20px;
+    padding: 28px;
+    width: 100%;
+    max-width: 420px;
+    box-shadow: 0 20px 50px rgba(0,0,0,.4);
+    text-align: center;
+  }
+  h1 { font-size: 22px; margin: 0 0 18px; }
+  .hidden { display: none !important; }
+  input, button {
+    font-family: inherit;
+    font-size: 16px;
+    border-radius: 12px;
+    border: none;
+    padding: 12px 16px;
+  }
+  input {
+    background: #0f172a;
+    color: var(--text);
+    border: 1px solid #334155;
+    width: 100%;
+    text-align: center;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+  }
+  button {
+    background: var(--accent);
+    color: #0f172a;
+    font-weight: bold;
+    cursor: pointer;
+    width: 100%;
+    margin-top: 8px;
+    transition: transform .1s;
+  }
+  button:active { transform: scale(0.97); }
+  button.secondary { background: #334155; color: var(--text); }
+  .room-box {
+    background: #0f172a;
+    border: 1px dashed #475569;
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 16px;
+  }
+  .room-code {
+    font-size: 28px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    color: var(--accent);
+    margin: 4px 0;
+  }
+  .status { margin: 10px 0 16px; color: var(--muted); min-height: 24px; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 0 auto 16px;
+    max-width: 320px;
+  }
+  .cell {
+    aspect-ratio: 1;
+    background: #0f172a;
+    border: 2px solid #334155;
+    border-radius: 14px;
+    font-size: 42px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--accent);
+    user-select: none;
+  }
+  .cell.o { color: var(--accent2); }
+  .cell.win { background: rgba(34,197,94,.15); border-color: var(--win); }
+  .cell.disabled { cursor: default; }
+  .badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .me-x { color: var(--accent); }
+  .me-o { color: var(--accent2); }
+  footer { margin-top: 14px; font-size: 12px; color: #475569; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>⭕ بازی دوز آنلاین ❌</h1>
+
+    <!-- صفحه ورود -->
+    <div id="lobby">
+      <button id="btnCreate">ساخت بازی جدید</button>
+      <div style="margin: 14px 0; color: var(--muted);">یا</div>
+      <input id="joinCode" placeholder="کد اتاق رو وارد کن" maxlength="5" style="text-transform:uppercase">
+      <button id="btnJoin" class="secondary">پیوستن به بازی</button>
+    </div>
+
+    <!-- صفحه بازی -->
+    <div id="game" class="hidden">
+      <div class="room-box">
+        <div style="color: var(--muted); font-size:13px;">کد اتاق (برای حریف بفرست)</div>
+        <div class="room-code" id="roomCodeShow">------</div>
+      </div>
+      <div class="badge">تو هستی: <span id="mySymbol">-</span></div>
+      <div class="status" id="statusText">در حال اتصال...</div>
+      <div class="board" id="board"></div>
+      <button id="btnReset" class="secondary hidden">بازی دوباره</button>
+      <button id="btnLeave" class="secondary">خروج</button>
+    </div>
+    <footer>اجرا شده روی سرور شخصی شما</footer>
+  </div>
+
+<script>
+const API = ''; // همین سرور
+
+let roomId = null, playerId = null, mySymbol = null;
+let pollTimer = null;
+let lastBoardStr = '';
+
+const lobbyEl = document.getElementById('lobby');
+const gameEl = document.getElementById('game');
+const boardEl = document.getElementById('board');
+const statusEl = document.getElementById('statusText');
+const roomCodeShow = document.getElementById('roomCodeShow');
+const mySymbolEl = document.getElementById('mySymbol');
+const btnReset = document.getElementById('btnReset');
+
+function buildBoard() {
+  boardEl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    const c = document.createElement('div');
+    c.className = 'cell';
+    c.dataset.i = i;
+    c.addEventListener('click', () => makeMove(i));
+    boardEl.appendChild(c);
+  }
+}
+
+async function api(path, method = 'GET', body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(API + path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'خطا');
+  return data;
+}
+
+document.getElementById('btnCreate').addEventListener('click', async () => {
+  try {
+    const { roomId: rid } = await api('/api/create', 'POST');
+    await joinRoom(rid);
+  } catch (e) { alert(e.message); }
+});
+
+document.getElementById('btnJoin').addEventListener('click', async () => {
+  const code = document.getElementById('joinCode').value.trim().toUpperCase();
+  if (!code) return;
+  try { await joinRoom(code); } catch (e) { alert(e.message); }
+});
+
+document.getElementById('btnLeave').addEventListener('click', () => {
+  clearInterval(pollTimer);
+  roomId = playerId = mySymbol = null;
+  gameEl.classList.add('hidden');
+  lobbyEl.classList.remove('hidden');
+});
+
+btnReset.addEventListener('click', async () => {
+  try { await api('/api/reset', 'POST', { roomId }); } catch (e) {}
+});
+
+async function joinRoom(rid) {
+  const data = await api('/api/join', 'POST', { roomId: rid });
+  roomId = data.roomId;
+  playerId = data.playerId;
+  mySymbol = data.symbol;
+
+  roomCodeShow.textContent = roomId;
+  mySymbolEl.textContent = mySymbol;
+  mySymbolEl.className = mySymbol === 'X' ? 'me-x' : 'me-o';
+
+  lobbyEl.classList.add('hidden');
+  gameEl.classList.remove('hidden');
+  buildBoard();
+
+  clearInterval(pollTimer);
+  pollTimer = setInterval(fetchState, 900);
+  fetchState();
+}
+
+async function makeMove(i) {
+  if (!roomId) return;
+  try { await api('/api/move', 'POST', { roomId, playerId, index: i }); fetchState(); }
+  catch (e) { /* نادیده بگیر، نوبتت نیست یا حرکت اشتباهه */ }
+}
+
+async function fetchState() {
+  if (!roomId) return;
+  try {
+    const s = await api('/api/state?roomId=' + roomId, 'GET');
+    render(s);
+  } catch (e) {
+    statusEl.textContent = 'اتصال قطع شد یا اتاق پیدا نشد';
+  }
+}
+
+function render(s) {
+  const strNow = JSON.stringify(s.board) + s.turn + JSON.stringify(s.result);
+  if (strNow === lastBoardStr) return;
+  lastBoardStr = strNow;
+
+  const cells = boardEl.children;
+  for (let i = 0; i < 9; i++) {
+    const v = s.board[i];
+    cells[i].textContent = v || '';
+    cells[i].className = 'cell' + (v === 'O' ? ' o' : '') + (v ? ' disabled' : '');
+  }
+
+  if (!s.players.X || !s.players.O) {
+    statusEl.textContent = 'منتظر پیوستن حریف... (کد اتاق رو بفرست)';
+    btnReset.classList.add('hidden');
+    return;
+  }
+
+  if (s.result) {
+    btnReset.classList.remove('hidden');
+    if (s.result.winner === 'draw') {
+      statusEl.textContent = '🤝 مساوی شد!';
+    } else {
+      statusEl.textContent = (s.result.winner === mySymbol ? '🎉 تو بردی!' : '😢 حریف برد!');
+      if (s.result.line) {
+        s.result.line.forEach(idx => cells[idx].classList.add('win'));
+      }
+    }
+  } else {
+    btnReset.classList.add('hidden');
+    statusEl.textContent = s.turn === mySymbol ? '✅ نوبت توئه' : '⏳ نوبت حریفه';
+  }
+}
+</script>
+</body>
+</html>
